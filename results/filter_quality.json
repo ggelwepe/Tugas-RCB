@@ -1,0 +1,46 @@
+{
+ "n_sampel": 200,
+ "varian": {
+  "none": {
+   "ENL_ROI": 5.241343975067139,
+   "indeks_speckle": 0.6548854112625122,
+   "retensi_tepi": 1.0
+  },
+  "median": {
+   "ENL_ROI": 5.312180042266846,
+   "indeks_speckle": 0.6517661809921265,
+   "retensi_tepi": 0.9856549105025835
+  },
+  "ad": {
+   "ENL_ROI": 5.467583179473877,
+   "indeks_speckle": 0.6463391184806824,
+   "retensi_tepi": 0.9566112205184328
+  },
+  "srad": {
+   "ENL_ROI": 6.918740272521973,
+   "indeks_speckle": 0.617897093296051,
+   "retensi_tepi": 0.5497152890431574
+  }
+ },
+ "n_total": 647,
+ "n_jinak_total": 437,
+ "n_ganas_total": 210,
+ "n_grup": 533,
+ "split": {
+  "train": {
+   "jinak": 310,
+   "ganas": 149,
+   "total": 459
+  },
+  "val": {
+   "jinak": 63,
+   "ganas": 31,
+   "total": 94
+  },
+  "test": {
+   "jinak": 64,
+   "ganas": 30,
+   "total": 94
+  }
+ }
+}

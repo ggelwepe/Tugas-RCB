@@ -1,0 +1,24 @@
+name: rcb_tugas1
+channels:
+  - conda-forge
+  - defaults
+dependencies:
+  - python=3.11
+  - pip
+  - pip:
+      - numpy==2.4.6
+      - scipy==1.17.1
+      - pandas==3.1.1
+      - matplotlib==3.11.2
+      - scikit-image==0.26.0
+      - scikit-learn==1.9.1
+      - joblib==1.6.0
+      - pillow==13.0.0
+      - huggingface_hub==2.4.0
+      - jupyterlab==4.6.6
+      - notebook==7.6.5
+      - ipykernel==7.4.0
+      - jupytext==1.19.6
+      # Deep learning (Bagian C). Mesin ini tidak punya GPU CUDA, jadi pakai wheel CPU:
+      #   pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - torch==2.15.0

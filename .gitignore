@@ -1,0 +1,12 @@
+# dataset BUSI (unduh ulang via scripts/download_busi.py)
+data/
+
+# cache citra per varian speckle (1,3 GB; regenerable dari data/)
+cache_c/
+
+# log proses latar
+*.log
+
+# python
+__pycache__/
+.ipynb_checkpoints/
