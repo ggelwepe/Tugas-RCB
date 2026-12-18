@@ -10,3 +10,8 @@ cache_c/
 # python
 __pycache__/
 .ipynb_checkpoints/
+
+# latex build artifacts
+*.aux
+*.out
+Makalah_BUSI_RCB.docx

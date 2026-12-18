@@ -1,0 +1,742 @@
+\documentclass[conference]{IEEEtran}
+\usepackage[utf8]{inputenc}
+\usepackage{graphicx}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{xcolor}
+\usepackage{url}
+
+\renewcommand{\figurename}{Gambar}
+\renewcommand{\tablename}{Tabel}
+\renewcommand{\thefigure}{\arabic{figure}}
+\renewcommand{\thetable}{\arabic{table}}
+
+\begin{document}
+
+\title{Pengaruh Reduksi Speckle Noise terhadap Kinerja U-Net dan Attention U-Net
+untuk Segmentasi dan Klasifikasi Tumor Payudara pada Citra USG}
+
+\author{\IEEEauthorblockN{Ludya Wahyu Pratiwi}
+\IEEEauthorblockA{Master of Biomedical Engineering Study Program\\
+Faculty of Science and Technology, Universitas Airlangga\\
+Surabaya, Indonesia\\
+Mata Kuliah Rekayasa Citra Biomedis\\
+Penanggung jawab: Dr. Riries Rulaningtyas, S.T., M.T.}}
+
+\maketitle
+
+\begin{abstract}
+Kanker payudara adalah jenis kanker yang paling banyak dialami perempuan di dunia,
+dimana pada tahun 2022 tercatat 2,3 juta kasus baru. Ultrasonografi (USG) masih
+menjadi modalitas utama untuk deteksi kanker payudara dengan keunggulan pada biaya
+yang murah, mudah digunakan dan tidak menggunakan radiasi pengion. Namun, USG tetap
+memiliki kelemahan pada interpretasi citra karena masih sangat bergantung pada
+operator, dan citra yang dihasilkan mengandung speckle noise. Penelitian ini menguji
+tiga metode reduksi speckle, yaitu filter median 3$\times$3, anisotropic diffusion
+(Perona--Malik) dan SRAD pada U-Net dan Attention U-Net multi-task untuk segmentasi
+lesi dan klasifikasi tumor jinak atau ganas. Data yang dipakai adalah data 647 citra
+BUSI (437 jinak, 210 ganas) beserta mask manualnya. Data dibagi 70/15/15 berdasarkan
+grup \textit{patient proxy} yang dibentuk dari deteksi near-duplicate. Arsitektur,
+hyperparameter dan seed dibuat sama pada semua percobaan lalu setiap konfigurasi
+diulang sebanyak 3 kali. Metrik utama adalah Dice, IoU dan akurasi, ditambah AUC dan
+uji Wilcoxon signed-rank berpasangan pada Dice per citra. Secara teknis, filter
+bekerja dengan SRAD menaikkan ENL ROI dari 5,24 menjadi 6,92 dan menurunkan indeks
+speckle dari 0,655 menjadi 0,618, tetapi retensi tepinya turun ke 0,55. Kinerja
+segmentasi hampir tidak berubah. Dice U-Net adalah 0,906 $\pm$ 0,003 tanpa filter,
+0,907 $\pm$ 0,003 dengan median, 0,906 $\pm$ 0,005 dengan anisotropic diffusion dan
+0,900 $\pm$ 0,003 dengan SRAD ($p = 0{,}013$ terhadap baseline). Perubahan paling
+signifikan terjadi pada klasifikasi dengan akurasi antara 0,699 dan 0,777.
+Kesimpulan dari penelitian ini adalah reduksi speckle tidak memberi \textit{gains}
+untuk \textit{convolutional network} pada BUSI. Lapisan awal convolution network
+kemungkinan sudah belajar untuk meredam speckle secara otomatis, sedangkan SRAD
+menghapus informasi tepi yang dipakai model. Oleh karena itu peningkatan performa
+nyata pada model convolutional network jauh lebih bergantung pada kualitas label data
+dan pengujian pada data luar dibandingkan sekadar membersihkan bintik noise atau
+pre-processing speckle pada citra.
+\end{abstract}
+
+\begin{IEEEkeywords}
+ultrasonografi payudara, segmentasi citra medis, speckle noise, U-Net,
+Attention U-Net, studi ablation
+\end{IEEEkeywords}
+
+\section{Pendahuluan}
+
+\subsection{Latar Belakang}
+Beban kesehatan untuk biaya terapi kanker payudara terus bertambah. Menurut GLOBOCAN
+2022, terdapat sekitar 2,3 juta kasus baru (dimana 11,6\% dari semua jenis kanker yang
+terdiagnosis) dan hampir 670 ribu kematian. Di sebagian besar negara, termasuk
+Indonesia, kanker payudara adalah kanker yang paling sering ditemukan pada perempuan
+[3]. Prognosis sangat ditentukan oleh seberapa dini kanker terdeteksi. Pada banyak
+situasi klinis, USG B-mode (brightness mode) menjadi pemeriksaan payudara yang pertama
+dilakukan karena biayanya yang rendah, alat yang portabel, tidak memakai radiasi
+pengion dan kinerja alatnya tidak menurun pada jaringan payudara yang padat, berbeda
+dengan mamografi yang akurasinya dapat berkurang.
+
+Masalah utama pada USG terletak pada interpretasi. Citra USG terbentuk dari
+interferensi koheren gelombang ultrasonik, sehingga muncul speckle, yaitu noise
+multiplikatif yang bukan bagian dari struktur anatomi [12], [27]. Speckle menurunkan
+kontras, mengaburkan batas lesi dan memperbesar perbedaan hasil baca antarpengamat.
+Karena bentuk tepi atau batas pinggir adalah kriteria terpenting untuk mencurigai
+keganasan, perbedaan ini dapat berujung pada biopsi yang sebenarnya tidak perlu atau
+lesi ganas yang terlewat.
+
+Tinjauan sistematis terbaru menunjukkan bahwa deep learning memiliki kinerja
+diagnostik yang tinggi pada USG payudara [6], [14]. U-Net [22] dan variannya yang
+memakai attention gate [19] dapat melakukan segmentasi lesi USG secara otomatis dengan
+skor yang tinggi. Akan tetapi, kinerja convolutional network bergantung pada kualitas
+citra input dan sebagian besar penelitian yang menggunakan dataset BUSI belum
+mengevaluasi dampak tahap pre-processing secara terpisah. Meskipun filter speckle telah
+digunakan, namun penggunaannya jarang dibandingkan dengan baseline yang ditraining
+dengan protokol yang sama. Akibatnya, sulit diketahui atau diidentifikasi apakah sumber
+kenaikan kinerja berasal dari filter, arsitektur atau dari pembagian data yang
+kebetulan menguntungkan dan optimal.
+
+Penelitian ini mengukur dampak tahap rekayasa citra secara terpisah. Arsitektur,
+split, hyperparameter dan seed dibuat sama pada setiap percobaan, lalu hasilnya diuji
+dengan uji statistik berpasangan pada tingkat citra.
+
+\subsection{Rumusan Masalah}
+Apakah reduksi noise speckle (median, anisotropic diffusion, SRAD) meningkatkan
+kinerja segmentasi U-Net (Dice dan IoU) pada citra USG payudara secara signifikan?
+
+Manakah yang lebih baik untuk segmentasi citra, U-Net atau Attention U-Net, dan
+apakah attention gate membuat model menjadi kurang peka terhadap pre-processing?
+
+Apakah kinerja segmentasi tetap baik pada kelas minoritas (lesi ganas) dan apakah
+pre-processing berpengaruh sama pada klasifikasi jinak/ganas?
+
+\subsection{Tujuan}
+\begin{enumerate}
+\item Mengukur dampak tiga metode reduksi speckle terhadap Dice dan IoU, lalu
+menguji\-nya secara statistik.
+\item Membandingkan U-Net dan Attention U-Net dengan protokol yang sama, termasuk
+jumlah parameter dan waktu inferensi.
+\item Menghitung kinerja per kelas lesi dan dampak pre-processing pada akurasi
+klasifikasi.
+\end{enumerate}
+
+\subsection{Kontribusi}
+\begin{enumerate}
+\item Pipeline yang dapat direproduksi sepenuhnya (notebook Jupyter, script sumber,
+cache citra dan hasil mentah JSONL). Data dibagi per grup \textit{proxy patient},
+sehingga citra kembar dari pemeriksaan yang sama tidak masuk ke himpunan dataset
+testing.
+\item Studi ablation empat kondisi pre-processing $\times$ dua arsitektur $\times$
+3 seed dengan uji Wilcoxon berpasangan per citra, bukan perbandingan dari satu kali
+training.
+\item Evaluasi mutu filter secara terpisah (ENL, indeks speckle, retensi tepi).
+Evaluasi ini memperlihatkan bahwa filter bekerja secara teknis tetapi tidak membantu
+model.
+\end{enumerate}
+
+\subsection{Batasan}
+Penelitian ini hanya memakai satu dataset publik (BUSI) berupa citra dua dimensi dan
+tidak disertai validasi klinis prospektif. BUSI tidak menyertakan ID pasien, sehingga
+pembagian per pasien hanya bersifat proxy. Komputasi dilakukan pada CPU 4 core
+8 thread tanpa GPU, sehingga resolusi citra, jumlah epoch dan jumlah seed terbatas.
+Uji lintas dataset (mis.\ BUSI\_WHU) tidak dilakukan.
+
+\section{Tinjauan Pustaka}
+
+\subsection{Karakteristik Citra USG dan Speckle}
+USG B-mode membentuk citra dengan memancarkan pulsa ultrasonik dan menerima gema dari
+banyak penghambur (scatterer) kecil di dalam satu sel resolusi. Karena gelombangnya
+koheren, penjumlahan fasor dari penghambur ini menghasilkan fluktuasi amplitudo yang
+terlihat sebagai butiran. Fenomena ini disebut speckle dan secara matematis bersifat
+multiplikatif [12], [27]:
+\begin{equation}
+I(x) = T(x)\, n(x),\; n \sim \mathrm{Gamma}(L, 1/L),\; \mathrm{Var}(n) = 1/L,
+\end{equation}
+dengan $T$ adalah citra sebenarnya dan $L$ adalah jumlah looks. Kehalusan daerah
+homogen biasanya diukur dengan ENL (Equivalent Number of Looks),
+$\mathrm{ENL} = \mu^2/\sigma^2$ dan indeks speckle $\sigma/\mu$. Citra yang lebih
+halus memiliki ENL lebih tinggi dan indeks speckle lebih rendah. Pada USG payudara,
+speckle bercampur dengan artefak lain, seperti \textit{acoustic shadowing} pada lesi
+ganas yang bersklerosis dan \textit{posterior enhancement} pada kista. Karena itu,
+batas lateral lesi menjadi bagian yang paling sulit disegmentasi secara otomatis.
+
+\subsection{Teknik Rekayasa Citra: Reduksi Speckle}
+Filter median mengganti nilai piksel dengan median dari piksel tetangganya. Pada tepi
+yang tajam, filter median mempertahankan diskontinuitas lebih baik daripada filter
+rata-rata karena tidak merata-ratakan nilai di kedua sisi tepi [9].
+
+Anisotropic diffusion (Perona--Malik) menyelesaikan persamaan difusi nonlinier
+berikut [21]:
+\begin{equation}
+\frac{\partial I}{\partial t} = \mathrm{div}\!\left(g(|\nabla I|)\,\nabla I\right),
+\qquad g(|\nabla I|) = \frac{1}{1 + (|\nabla I|/\kappa)^2},
+\end{equation}
+sehingga difusi berlangsung kuat di daerah homogen (gradien kecil) dan hampir berhenti
+di tepi (gradien besar). Nilai $\kappa$ ditentukan dari statistik gradien citra itu
+sendiri.
+
+SRAD (Speckle Reducing Anisotropic Diffusion) mengatur koefisien difusi berdasarkan
+perkiraan level speckle lokal, sehingga cocok untuk noise multiplikatif [27]:
+\begin{equation}
+Z = \max\!\left(0, \frac{S_p^2 - C_m^2}{C_m^2 + \hat{I}_x^2 \cdot S_p^2}\right),
+\qquad S_p^2 = \sigma_{loc}^2 / \mu_{loc}^2,
+\end{equation}
+\begin{equation}
+\frac{\partial I}{\partial t} = \mathrm{div}\!\left(\left[1 + \left(\frac{\lambda Z |\nabla I|}{\hat{I}_x}\right)^2\right]^{-1} \nabla I\right),
+\end{equation}
+dengan $\hat{I}_x$ dan $S_p^2$ dihitung pada beberapa ukuran jendela (radius
+$R = 1\dots3$) dan $C_m^2$ diambil dari median $S_p^2$ citra. Dengan cara ini, ambang
+menyesuaikan diri dengan level speckle pada setiap akuisisi. Saat ini juga tersedia
+peredam speckle berbasis jaringan dalam (3D-CNN dan model hybrid) yang secara teknis
+lebih kuat daripada filter klasik [16], [23]. Penelitian ini tetap memakai filter
+klasik karena dua alasan. Pertama, topik Level 1 mensyaratkan rekayasa citra yang
+dapat dijelaskan. Kedua, jaringan peredam menambah satu tahap pembelajaran lagi,
+sehingga hasil ablation menjadi lebih sulit ditafsirkan.
+
+\subsection{Deep Learning untuk Citra Medis}
+U-Net [22] dengan struktur encoder-decoder menjadi acuan untuk segmentasi citra medis
+karena skip connection menggabungkan konteks skala besar dengan detail spasial.
+Beberapa variannya menambahkan atensi pada jalur skip (Attention U-Net [19]), koneksi
+nested dan dense (U-Net++ [28]), atau komponen transformer (TransUNet [5] dan Vision
+Transformer [7]). Penerapan pada USG medis dan USG payudara sudah banyak dilaporkan,
+misalnya dengan \textit{anatomical prior} [11], kajian model berskala besar [26], dan
+skema dua tahap yang menggabungkan segmentasi dan klasifikasi [4], [8]. Untuk
+klasifikasi, transfer learning dari ImageNet (membekukan blok awal dan melakukan
+fine-tuning pada blok akhir) sering dipakai karena data medis berlabel jumlahnya
+sedikit dan cara ini terbukti efektif pada BUSI [2]. Penelitian ini sengaja tidak
+memakai transfer learning. Pre-trained weights dari natural image membawa bias
+frekuensi dan teksturnya sendiri, sehingga dapat menutupi efek pre-processing speckle
+yang ingin diukur.
+
+\subsection{Interpretabilitas}
+Agar dapat diterima di klinik, keputusan model perlu dapat dijelaskan. Grad-CAM
+memetakan gradien skor kelas ke map fitur terakhir [24]. Pada Attention U-Net,
+attention gate map juga memperlihatkan daerah yang diperhatikan model. Studi terkait
+memakai keduanya untuk menunjukkan bahwa model memang melihat daerah tumor [10]. Dalam
+penelitian ini, interpretabilitas hanya mencakup image error map (overlay prediksi
+terhadap ground truth) dan efek attention gate. Grad-CAM disisakan untuk penelitian
+berikutnya.
+
+\subsection{Penelitian Terkait}
+Sebagian besar studi melaporkan skor yang tinggi, tetapi hanya sedikit yang
+menyertakan baseline tanpa pre-processing dengan protokol yang sama. Hampir tidak ada
+yang melaporkan simpangan baku antarseed atau uji signifikansi berpasangan. Studi yang
+paling mirip, Hamza \& M\'ezl [10], menggabungkan anisotropic diffusion dengan
+Attention U-Net++ dan mendapatkan Dice 0,965. Namun, studi tersebut tidak memiliki
+pembanding tanpa filter, sehingga kontribusi filternya tidak dapat dipastikan. Audit
+BUSI oleh Paw{\l}owska dkk.\ [20] juga menunjukkan bahwa inkonsistensi pada dataset
+cukup besar untuk memengaruhi hasil. Penelitian ini mengisi kekurangan tersebut dengan
+membandingkan empat kondisi pre-processing pada arsitektur, split, hyperparameter dan
+seed yang sama.
+
+\begin{table*}[!t]
+\centering
+\caption{Ringkasan penelitian terkait pada USG payudara.}
+\scriptsize
+\begin{tabular}{@{}p{2.2cm} c p{1.9cm} p{3.3cm} p{2.9cm} p{3.1cm}@{}}
+\toprule
+Studi & Tahun & Dataset & Metode & Hasil & Kekurangan \\
+\midrule
+Sulaiman dkk.\ [25] & 2024 & BUSI (780) & Attention U-Net & Dice 0,92; akurasi 0,98 & Tanpa baseline U-Net identik; split per citra \\
+Hamza \& M\'ezl [10] & 2026 & BUSI (780) & Anisotropic diffusion + Attention U-Net++ & Dice 0,965; IoU 0,932; akurasi 0,95 & Tanpa cabang tanpa-filter; tanpa multi-seed \\
+Lin dkk.\ [17] & 2026 & BUSI\_WHU \& BUSI & MV-UNet (MambaVision, ringan) & mIoU 90,51\%; ASSD 4,59 px & Metrik batas (ASSD), bukan Dice; dataset campuran \\
+Kang dkk.\ [13] & 2026 & BUSI + gabungan & Residual Attention U-Net & perbaikan batas lesi & dataset gabungan, sulit dibandingkan \\
+Li \& Wang [15] & 2024 & USG payudara & ACA U-Net (channel attention) & segmentasi membaik & tanpa uji signifikansi \\
+Badawy dkk.\ [2] & 2021 & BUS (780) & 10 CNN pre-trained; speckle simulasi + 3 restorasi & restorasi membantu pada citra berspeckle & fokus klasifikasi; noise disimulasikan \\
+Huang dkk.\ [11] & 2021 & USG payudara (publik + private) & Fuzzy deep learning + batasan anatomi & segmentasi membaik dengan anatomical prior & bukan BUSI; tidak menguji pre-processing \\
+Bruno dkk.\ [4] & 2025 & USG payudara & Kerangka dua tahap, yaitu segmentasi lalu klasifikasi & segmentasi + klasifikasi bersama & tanpa ablation pre-processing \\
+Al-Dhabyani dkk.\ [1] & 2019 & BUS & Augmentasi + CNN & akurasi membaik dengan augmentasi & pre-processing tidak diisolasi \\
+Paw{\l}owska dkk.\ [20] & 2023 & BUSI & Audit kualitas data & inkonsistensi yang memengaruhi hasil studi & tanpa perbaikan resmi \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\section{Metodologi}
+Perbandingan dalam penelitian ini dibuat seadil mungkin. Model yang sama ditraining
+pada citra asli dan pada citra hasil setiap filter, dengan split, arsitektur,
+hyperparameter dan seed yang identik. Dengan demikian, selisih kinerja dapat dikaitkan
+dengan tahap pre-processing (Gambar 1).
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.88\textwidth]{gambar/gambar_01.png}
+\caption{Diagram alur pipeline yang terdiri dari pre-processing dasar, empat kondisi
+reduksi speckle (E0--E3), U-Net/Attention U-Net multi-task dan evaluasi ablation.}
+\end{figure*}
+
+\subsection{Dataset}
+BUSI (Breast Ultrasound Images) [1] dengan lisensi CC BY 4.0 berisi 780 citra USG
+payudara B-mode beserta mask lesi manual yang terdiri dari 437 jinak, 210 ganas dan
+133 normal. Hanya dua kelas pertama yang dipakai, sehingga jumlah citra adalah 647
+(Tabel 2). Resolusi aslinya bervariasi, umumnya 500--600 $\times$ 400--500 piksel.
+Pemeriksaan mutu data memberikan hasil berikut. Semua mask biner (0/255), ukurannya
+sama dengan citra dan tidak ada mask yang kosong. Mask terisi penuh (rasio fill-hole
+1,000), jadi bukan berupa kontur. Sebanyak 21 citra memiliki mask dengan lebih dari
+satu komponen terhubung, yaitu mask ini direduksi ke komponen terbesarnya. Pada 17
+kasus terdapat lesi kedua dengan mask terpisah dan hanya mask primer yang dipakai.
+Median luas ROI adalah 5,6\% dari luas citra asal dengan rentang 0,2\%--56\%.
+
+\begin{table}[!t]
+\centering
+\caption{Distribusi kelas dan pembagian data (split per grup \textit{proxy patient}).}
+\scriptsize
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Kelas & Jumlah Citra & Trained & Validasi & Uji \\
+\midrule
+Jinak (benign) & 437 & 310 & 63 & 64 \\
+Ganas (malignant) & 210 & 149 & 31 & 30 \\
+Total (133 kelas normal dikeluarkan) & 647 & 459 & 94 & 94 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{gambar/gambar_02.png}
+\caption{Contoh citra tiap kelas dengan kontur mask (baris atas jinak, baris bawah
+ganas).}
+\end{figure}
+
+Pembagian 70/15/15 dilakukan per grup pasien, bukan per citra. BUSI tidak menyertakan
+ID pasien, padahal diketahui ada citra kembar dari pemeriksaan yang sama [20]. Oleh
+karena itu, grup dibentuk secara proxy dengan average hash 16$\times$16 dan
+penggabungan union-find pada jarak Hamming $\le 8$. Hasilnya adalah 533 grup dari 647
+citra, yaitu 95 grup berisi lebih dari satu citra, grup terbesar berisi 6 citra dan
+4 grup berisi citra dari dua kelas. Himpunan uji tidak disentuh sampai evaluasi akhir.
+
+\subsection{Pre-processing dan Rekayasa Citra}
+Langkah dasar sama untuk semua percobaan. Citra dikonversi ke grayscale, dipotong ke
+bounding box ROI dengan padding 20 piksel, lalu di-resample ke 320$\times$320 piksel.
+Filter diterapkan pada ukuran ini agar speckle tidak lebih dulu hilang karena
+interpolasi. Selanjutnya dilakukan normalisasi z-score pada daerah hasil potong, lalu
+citra di-resample lagi ke 160$\times$160 piksel untuk jaringan. Mask di-resample
+dengan interpolasi nearest.
+
+Empat kondisi diuji, yaitu E0 tanpa filter, E1 median 3$\times$3, E2 anisotropic
+diffusion Perona--Malik dengan $\kappa$ = median $|\nabla I|$ citra, 20 iterasi,
+$\Delta t = 0{,}2$ dan skema beda hingga 4-arah dalam bentuk konservatif, dan terakhir
+adalah E3 SRAD dengan radius jendela $R = 3$, $\lambda = 2$, $C_m^2$ = median $S_p^2$
+citra, 100 iterasi dan $\Delta t = 0{,}2$. Ketiga filter diimplementasikan sendiri.
+Sebelum dipakai pada data nyata, filter diuji pada phantom speckle sintetis berisi
+tiga daerah homogen dengan noise Gamma $L = 16$ (Gambar 3). Pada phantom ini, SRAD
+menaikkan ENL dari 16 menjadi 283 dan mempertahankan tepi lebih baik daripada median
+3$\times$3, sedangkan Perona--Malik menaikkan ENL hingga 665 dengan lebar transisi
+0,97 piksel.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{gambar/gambar_03.png}
+\caption{Verifikasi filter pada phantom speckle sintetis (tiga daerah homogen, noise
+Gamma $L = 16$): citra asal dan hasil median, Perona--Malik, serta SRAD.}
+\end{figure}
+
+Sebelum efek filter pada model dinilai, mutu filter dievaluasi lebih dulu dengan tiga
+ukuran pada ROI lesi, yaitu ENL, indeks speckle dan retensi tepi. Retensi tepi adalah
+korelasi magnitudo gradien pada cincin selebar 3 piksel di sekitar batas ROI, antara
+citra sebelum dan sesudah filter. Augmentasi hanya diterapkan pada data training,
+yaitu flip horizontal ($p = 0{,}5$), rotasi $\pm10^\circ$ ($p = 0{,}7$) dan jitter
+gain intensitas 0,88--1,12.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.88\textwidth]{gambar/gambar_04.png}
+\caption{Citra BUSI pada beberapa kondisi pre-processing; kontur merah = mask lesi.}
+\end{figure*}
+
+\subsection{Model AI}
+Dua arsitektur dibandingkan, yaitu U-Net [22] dan Attention U-Net [19] dengan attention
+gate pada ketiga skip connection. Keduanya memakai 16 kanal dasar, empat level encoder
+dan dua konvolusi per blok, dengan jumlah parameter masing-masing 491.874 dan
+500.053. Satu jaringan dipakai untuk dua tugas sekaligus. Dekoder menghasilkan map
+lesi (1 kanal, logits), sedangkan bottleneck dihubungkan ke global average pooling dan
+lapisan fully connected 128$\to$32$\to$1 untuk skor jinak/ganas. Arsitektur sengaja
+dibuat sederhana dan umum dipakai pada literatur BUSI agar perbedaan hasil berasal
+dari masukan, bukan dari arsitektur.
+
+\subsection{Training}
+Fungsi loss terdiri atas BCE dengan logits dan Dice loss untuk segmentasi, ditambah
+BCE untuk klasifikasi dengan pos\_weight sesuai rasio kelas. Dice loss dipakai karena
+luas lesi hanya 5--15\% dari citra. Optimizer yang dipakai adalah AdamW [18] dengan
+laju training awal $2\times10^{-3}$ dan weight decay $10^{-4}$. Laju training
+diturunkan dengan ReduceLROnPlateau (faktor 0,5, patience 3). Ukuran batch adalah 16
+dengan maksimum 20 epoch dan early stopping dengan patience 5 berdasarkan validasi
+Dice, dimana bobot terbaik dipulihkan setelah training. Training dijalankan dengan
+PyTorch 2.15 pada CPU 4 core 8 thread tanpa GPU, dengan random seed 42, 7 dan 13
+untuk tiga pengulangan setiap konfigurasi. Seluruh 24 training memerlukan 5,1 jam
+komputasi (sekitar 13 menit per training).
+
+\subsection{Metrik Evaluasi dan Uji Statistik}
+Segmentasi diukur dengan Dice dan IoU pada ambang 0,5:
+\begin{equation}
+\mathrm{Dice} = \frac{2|A \cap B|}{|A| + |B|},\qquad
+\mathrm{IoU} = \frac{|A \cap B|}{|A \cup B|},
+\end{equation}
+sedangkan klasifikasi diukur dengan akurasi, AUC-ROC, sensitivitas dan spesifisitas.
+Semua angka dilaporkan sebagai rata-rata $\pm$ simpangan baku dari 3 seed. Hipotesis
+diuji dengan uji Wilcoxon signed-rank berpasangan pada Dice per citra uji ($n = 94$
+pasangan dan nilai setiap citra dirata-rata dulu antarseed) pada taraf
+$\alpha = 0{,}05$. Uji berpasangan dipilih karena semua cabang dievaluasi pada
+himpunan citra yang sama. Untuk klasifikasi, uji McNemar dapat dipakai sebagai
+pelengkap bila diperlukan.
+
+\section{Hasil dan Pembahasan}
+
+\subsection{Hasil Rekayasa Citra}
+\begin{table}[!t]
+\centering
+\caption{Mutu tiap metode reduksi speckle, diukur pada ROI lesi (rata-rata dari 200 citra).}
+\scriptsize
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Kondisi & ENL ROI ($\uparrow$) & Indeks speckle ($\downarrow$) & Retensi tepi ($\uparrow$) \\
+\midrule
+E0 tanpa filter (baseline) & 5,24 & 0,655 & 1,000 \\
+E1 median 3$\times$3 & 5,31 & 0,652 & 0,986 \\
+E2 anisotropic diffusion & 5,47 & 0,646 & 0,957 \\
+E3 SRAD & \textbf{6,92} & \textbf{0,618} & 0,550 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Ketiga filter menurunkan speckle dan SRAD adalah yang paling kuat, yaitu indeks
+speckle turun dari 0,655 ke 0,618 dan ENL naik dari 5,24 ke 6,92. Namun, SRAD juga
+paling merusak batas lesi. Retensi tepinya hanya 0,55, sedangkan median (0,986) dan
+anisotropic diffusion (0,957) hampir tidak mengubah struktur gradien pada cincin
+batas ROI. Untuk semua filter, penurunan indeks speckle di dalam ROI kecil. Hal ini
+wajar karena jaringan di dalam lesi memang heterogen, sehingga sebagian kekasaran yang
+terhitung sebagai noise sebenarnya adalah tekstur jaringan yang bernilai diagnostik.
+
+\subsection{Hasil Ablation Pre-processing}
+\begin{table*}[!t]
+\centering
+\caption{Kinerja pada himpunan uji (E1--E3), rata-rata $\pm$ SD dari 3 seed
+($n = 94$ citra).}
+\footnotesize
+\begin{tabular}{@{}l ccc ccc@{}}
+\toprule
+Kondisi & Dice U-Net & IoU U-Net & Akurasi U-Net & Dice Attn-U-Net & IoU Attn-U-Net & Akurasi Attn-U-Net \\
+\midrule
+E0 tanpa filter (baseline) & 0,906 $\pm$ 0,003 & 0,834 $\pm$ 0,005 & 0,777 $\pm$ 0,011 & 0,907 $\pm$ 0,004 & 0,833 $\pm$ 0,006 & 0,766 $\pm$ 0,018 \\
+E1 median 3$\times$3 & 0,907 $\pm$ 0,003 & 0,834 $\pm$ 0,005 & 0,741 $\pm$ 0,016 & 0,910 $\pm$ 0,004 & 0,838 $\pm$ 0,007 & 0,748 $\pm$ 0,027 \\
+E2 anisotropic diffusion & 0,906 $\pm$ 0,005 & 0,833 $\pm$ 0,008 & 0,699 $\pm$ 0,129 & 0,907 $\pm$ 0,002 & 0,835 $\pm$ 0,003 & 0,716 $\pm$ 0,027 \\
+E3 SRAD & 0,900 $\pm$ 0,003 & 0,824 $\pm$ 0,004 & 0,738 $\pm$ 0,016 & 0,895 $\pm$ 0,004 & 0,816 $\pm$ 0,005 & 0,748 $\pm$ 0,012 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{table*}[!t]
+\centering
+\caption{Uji Wilcoxon signed-rank berpasangan pada Dice per citra uji ($n = 94$).}
+\footnotesize
+\begin{tabular}{@{}l c r l c@{}}
+\toprule
+Perbandingan & Atas arsitektur & $\Delta$ Dice & $p$ & Signifikansi ($\alpha = 0{,}05$) \\
+\midrule
+E1 median 3$\times$3 & U-Net & $+0{,}0008$ & $=0{,}805$ & tidak \\
+E2 anisotropic diffusion & U-Net & $+0{,}0002$ & $=0{,}056$ & tidak \\
+E3 SRAD & U-Net & $-0{,}0062$ & $=0{,}013$ & ya \\
+E1 median 3$\times$3 & Attention U-Net & $+0{,}0031$ & $=0{,}008$ & ya \\
+E2 anisotropic diffusion & Attention U-Net & $+0{,}0007$ & $=0{,}496$ & tidak \\
+E3 SRAD & Attention U-Net & $-0{,}0117$ & $<0{,}001$ & ya \\
+Attention U-Net vs U-Net & E0 tanpa filter (baseline) & $+0{,}0005$ & $=0{,}159$ & tidak \\
+Attention U-Net vs U-Net & E1 median 3$\times$3 & $+0{,}0028$ & $=0{,}041$ & ya \\
+Attention U-Net vs U-Net & E2 anisotropic diffusion & $+0{,}0011$ & $=0{,}463$ & tidak \\
+Attention U-Net vs U-Net & E3 SRAD & $-0{,}0050$ & $<0{,}001$ & ya \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+Jawaban untuk rumusan masalah pertama adalah tidak. Pre-processing tidak meningkatkan
+kinerja dan SRAD malah menurunkannya. Rentang Dice antarkondisi hanya 0,007 untuk
+U-Net dan 0,015 untuk Attention U-Net, lebih kecil daripada simpangan baku antarcitra
+(0,05 sampai 0,08). Pada U-Net, median praktis tidak berpengaruh ($\Delta$ Dice
+$+0{,}0008$, $p = 0{,}805$). Pada Attention U-Net, efek median signifikan
+($\Delta$ Dice $+0{,}0031$, $p = 0{,}008$), tetapi besarnya terlalu kecil untuk
+berarti secara praktis. Anisotropic diffusion tidak signifikan pada kedua arsitektur
+($p = 0{,}056$ dan $p = 0{,}496$). SRAD menurunkan Dice secara signifikan pada
+keduanya ($\Delta$ Dice $-0{,}0062$, $p = 0{,}013$ pada U-Net, lalu $\Delta$ Dice
+$-0{,}0117$, $p < 0{,}001$ pada Attention U-Net). Jadi, berkurangnya speckle yang
+terlihat pada Tabel 3 tidak menghasilkan manfaat bagi model.
+
+\subsection{Perbandingan Arsitektur}
+\begin{table*}[!t]
+\centering
+\caption{Perbandingan arsitektur pada kondisi tanpa filter (E0), dilengkapi kompleksitas model.}
+\footnotesize
+\begin{tabular}{@{}l r r cccc@{}}
+\toprule
+Arsitektur & Parameter & Inferensi (ms/citra, CPU) & Dice & IoU & Akurasi & AUC \\
+\midrule
+U-Net & 491.874 & 21 & 0,906 $\pm$ 0,003 & 0,834 $\pm$ 0,005 & 0,777 $\pm$ 0,011 & 0,849 $\pm$ 0,014 \\
+Attention U-Net & 500.053 & 26 & 0,907 $\pm$ 0,004 & 0,833 $\pm$ 0,006 & 0,766 $\pm$ 0,018 & 0,843 $\pm$ 0,032 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+Attention U-Net hanya menambah 8.179 parameter ($+2\%$), tetapi waktu inferensinya
+naik dari 21 ms menjadi 26 ms per citra pada CPU. Selisih Dice-nya terhadap U-Net
+kecil dan tidak konsisten (Tabel 5). Pada E0 selisihnya $+0{,}0005$ dan tidak
+signifikan ($p = 0{,}159$), begitu juga pada E2 ($p = 0{,}463$). Pada E1 Attention
+U-Net sedikit lebih baik ($+0{,}0028$, $p = 0{,}041$), sedangkan pada E3 justru
+lebih buruk ($-0{,}0050$, $p < 0{,}001$).
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.88\textwidth]{gambar/gambar_05.png}
+\caption{Dice, IoU dan akurasi per kondisi pre-processing dan arsitektur (bar
+kesalahan = SD antarseed).}
+\end{figure*}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.85\textwidth]{gambar/gambar_06.png}
+\caption{Kurva loss latih dan Dice validasi untuk 24 training.}
+\end{figure*}
+
+Kurva training (Gambar 6) membantu menjelaskan hasil ini. Dice validasi sudah mendatar
+pada epoch 11--14 dan naik-turun sekitar $\pm0{,}01$ antarepoch, sehingga early
+stopping memilih bobot dari bagian kurva yang datar. Akibatnya, perbedaan kecil
+antarkondisi dapat berbalik hanya karena epoch yang terpilih berbeda. Karena itu,
+simpangan baku antarseed perlu dilaporkan.
+
+\subsection{Analisis Visual dan Kinerja per Kelas}
+\begin{table}[!t]
+\centering
+\caption{Dice pada himpunan uji per kelas lesi (jinak $n = 64$, ganas $n = 30$;
+rata-rata antarseed).}
+\scriptsize
+\begin{tabular}{@{}l l rrr@{}}
+\toprule
+Kondisi & Arsitektur & Dice jinak & Dice ganas & selisih \\
+\midrule
+E0 & U-Net & 0,925 & 0,867 & 0,058 \\
+E1 & U-Net & 0,924 & 0,871 & 0,053 \\
+E2 & U-Net & 0,923 & 0,871 & 0,052 \\
+E3 & U-Net & 0,917 & 0,863 & 0,054 \\
+E0 & Attention & 0,925 & 0,868 & 0,056 \\
+E1 & Attention & 0,927 & 0,873 & 0,053 \\
+E2 & Attention & 0,925 & 0,869 & 0,056 \\
+E3 & Attention & 0,912 & 0,858 & 0,054 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Rumusan masalah ketiga terjawab sebagian. Pada semua kondisi, lesi ganas lebih sulit
+disegmentasi daripada lesi jinak, dengan selisih Dice sekitar 0,05--0,06. Hal ini
+sesuai dengan gambaran klinis, yaitu \textit{irregular margin}, spikula dan acoustic
+shadow mengaburkan batas lesi. Hasil ini juga menunjukkan bahwa satu nilai rata-rata
+Dice dapat menyembunyikan kesulitan pada kelas yang paling penting secara diagnostik.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.86\textwidth]{gambar/gambar_07.png}
+\caption{Prediction overlay (merah) terhadap ground truth (hijau) untuk kasus terbaik
+dan terburuk pada tiap kondisi pre-processing.}
+\end{figure*}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{gambar/gambar_08.png}
+\caption{Dice per kelas dan sebaran Dice antarcitra uji.}
+\end{figure}
+
+\subsection{Pembahasan}
+\textbf{Mengapa pre-processing tidak membantu.} Ada tiga penjelasan yang sesuai
+dengan data. Pertama, convolutional network mempelajari filternya sendiri dari data.
+Konvolusi 3$\times$3 yang bertumpuk pada encoder sudah dapat meredam fluktuasi
+frekuensi tinggi, sehingga filter eksplisit tidak lagi diperlukan. Kedua, filter yang
+kuat ikut membuang informasi yang dipakai jaringan. SRAD menurunkan retensi tepi
+hingga 0,55 dan SRAD juga yang paling konsisten menurunkan Dice dan IoU. Ketiga,
+sebagian kekasaran di dalam lesi pada citra USG adalah tekstur diagnostik, sehingga
+menghaluskannya berarti mengurangi sinyal yang berguna.
+
+\textbf{Perbandingan dengan studi terkait.} Penelitian ini memperoleh Dice
+$\approx 0{,}90$ dan IoU $\approx 0{,}83$. Nilai ini lebih rendah daripada Sulaiman
+dkk.\ (Dice 0,92) [25] dan Hamza \& M\'ezl (Dice 0,965) [10], tetapi sebanding dengan
+studi yang memakai validasi ketat. Selisih ini terutama disebabkan oleh perbedaan
+protokol, bukan oleh kualitas model. Banyak studi membagi data per citra, padahal
+BUSI memuat frame kembar [20] dan hanya menjalankan training satu kali tanpa
+simpangan baku. Resolusi yang lebih tinggi juga menaikkan Dice karena detail batas
+lebih mudah dipelajari. Selain itu, sebagian studi memakai arsitektur yang lebih kuat
+dengan anatomical prior atau training bertahap [11], [26], [4]. Oleh sebab itu,
+angka pada Tabel 6 sebaiknya dibaca sebagai batas bawah yang realistis, bukan sebagai
+tanda bahwa arsitektur\-nya kalah.
+
+\textbf{Analisis kegagalan.} Kesalahan terbesar muncul pada tiga pola. (a) Lesi yang
+sangat kecil ($< 1\%$ luas citra asal). Prediksi dan mask hanya berbeda beberapa
+puluh piksel, tetapi Dice-nya rendah, walaupun secara klinis perbedaan ini tidak
+bermakna. (b) Lesi ganas dengan batas lateral yang memudar ke dalam acoustic shadow.
+Pada kasus ini, model menghentikan segmentasi terlalu awal. (c) Kasus dengan dua lesi
+yang berdempetan, sementara mask primernya hanya mencakup satu lesi. Pada
+klasifikasi, kegagalannya berbeda. Model mudah mempelajari pola ``lesi besar
+$\approx$ ganas'', yang terlihat dari besarnya perubahan akurasi antarkondisi walaupun
+arsitekturnya tidak berubah.
+
+\textbf{Keterbatasan.} (1) BUSI tidak menyertakan ID pasien, sehingga pengelompokan
+per pasien hanya berupa proxy near-duplicate. Dua lesi berbeda dari pasien yang sama
+masih mungkin masuk ke himpunan yang berbeda. (2) Resolusi 160$\times$160
+menghilangkan detail halus seperti mikrokalsifikasi dan spikula, sehingga pengaruh
+filter terhadap tepi belum diuji pada resolusi penuh. (3) Tiga seed dan satu split
+belum cukup untuk menyatakan secara pasti bahwa efeknya tidak ada. Yang dapat
+dinyatakan hanyalah tidak ada efek yang lebih besar daripada variasi antarcitra.
+(4) Validasi dilakukan pada data dari satu pusat, tanpa uji eksternal antarpemindai.
+(5) Classification head hanya berupa GAP pada bottleneck tanpa transfer learning,
+sehingga akurasinya belum mencerminkan kinerja terbaik yang mungkin dicapai.
+
+\section{Kesimpulan dan Saran}
+\textbf{Kesimpulan.} Untuk rumusan masalah pertama, reduksi speckle tidak
+meningkatkan segmentasi pada citra USG payudara BUSI. Dice U-Net adalah
+0,906 $\pm$ 0,003 tanpa filter, dibandingkan dengan 0,907 $\pm$ 0,003 (median),
+0,906 $\pm$ 0,005 (anisotropic diffusion) dan 0,900 $\pm$ 0,003 (SRAD). Dari 6
+perbandingan pre-processing, 3 berbeda signifikan. Dua diantaranya negatif, yaitu
+SRAD pada kedua arsitektur (mis.\ U-Net: $\Delta -0{,}0062$, $p = 0{,}013$). Satu
+lainnya positif, yaitu median pada Attention U-Net, tetapi $\Delta$ hanya 0,0031
+sehingga tidak berarti secara praktis. Untuk rumusan masalah kedua, Attention U-Net
+hanya unggul sangat tipis dan tidak signifikan pada kondisi tanpa filter (Dice
+0,907 $\pm$ 0,004 vs.\ 0,906 $\pm$ 0,003, $p = 0{,}159$), dengan waktu inferensi lebih
+lama (26 vs.\ 21 ms/citra pada CPU) dan kepekaannya terhadap pre-processing tidak
+berkurang. Untuk rumusan masalah ketiga, kelas minoritas (ganas) tetap lebih sulit
+disegmentasi (Dice 0,867 vs.\ 0,925 untuk jinak) dan pengaruh pre-processing pada
+klasifikasi jauh lebih besar daripada pada segmentasi (akurasi 0,699--0,777). Secara
+praktis, filter anti-speckle tidak perlu dijadikan langkah baku sebelum U-Net pada
+BUSI. Upaya lebih baik diarahkan pada kualitas anotasi, validasi per pasien dan uji
+eksternal.
+
+\textbf{Saran.} (i) Ulangi eksperimen dengan 5-fold CV tingkat pasien dan minimal
+lima seed, ditambah bootstrap confidence interval (bootstrap CI), agar kesimpulan
+tentang tidak adanya efek lebih kuat. (ii) Naikkan resolusi ke 256--384 piksel untuk
+melihat apakah kesimpulan berubah bila detail batas lesi tersedia. (iii) Terapkan
+transfer learning (ResNet/EfficientNet/ViT) pada head classification dan bandingkan
+dengan GAP yang dipakai sekarang. (iv) Tambahkan Grad-CAM dan attention gate map
+untuk memeriksa kemungkinan shortcut learning. (v) Lakukan uji eksternal pada dataset
+lokal Indonesia atau BUSI\_WHU untuk mengukur generalisasi antarpemindai.
+(vi) Pertimbangkan model 3D/multimodal (USG + mamografi) serta kompresi model
+(pruning/kuantisasi) agar dapat dijalankan pada perangkat point-of-care.
+
+\section*{Daftar Pustaka}
+\addcontentsline{toc}{section}{Daftar Pustaka}
+\begin{thebibliography}{28}
+
+\bibitem{ref1} Al-Dhabyani, W., Fahmy, A., Gomaa, M., \& Khaled, H. (2019). Deep Learning Approaches for Data Augmentation and Classification of Breast Masses using Ultrasound Images. International Journal of Advanced Computer Science and Applications, 10(5), 618–627. \url{https://doi.org/10.14569/IJACSA.2019.0100579}
+
+\bibitem{ref2} Badawy, S. M., Mohamed, A. E. N. A., Hefnawy, A. A., Zidan, H. E., Gadallah, M. T., \& El-Banby, G. M. (2021). Classification of Breast Ultrasound Images Based on Convolutional Neural Networks - A Comparative Study. 2021 International Telecommunications Conference, ITC-Egypt 2021 - Proceedings. \url{https://doi.org/10.1109/ITC-EGYPT52936.2021.9513972}
+
+\bibitem{ref3} Bray, F., Laversanne, M., Sung, H., Ferlay, J., Siegel, R. L., Soerjomataram, I., \& Jemal, A. (2024). Global cancer statistics 2022: GLOBOCAN estimates of incidence and mortality worldwide for 36 cancers in 185 countries. CA: A Cancer Journal for Clinicians, 74(3), 229–263. \url{https://doi.org/10.3322/CAAC.21834}
+
+\bibitem{ref4} Bruno, P., Macrì, M., \& Dodaro, C. (2025). A Dual-stage Deep Learning Framework for Breast Ultrasound Image Segmentation and Classification. Journal of Medical Systems 2025 49:1, 49(1), 162-. \url{https://doi.org/10.1007/S10916-025-02298-6}
+
+\bibitem{ref5} Chen, J., Lu, Y., Yu, Q., Luo, X., Adeli, E., Wang, Y., Lu, L., Yuille, A. L., \& Zhou, Y. (2021). TransUNet: Transformers Make Strong Encoders for Medical Image Segmentation. \url{https://arxiv.org/pdf/2102.04306}
+
+\bibitem{ref6} Dan, Q., Xu, Z., Burrows, H., Bissram, J., Stringer, J. S. A., \& Li, Y. (2024). Diagnostic performance of deep learning in ultrasound diagnosis of breast cancer: a systematic review. Npj Precision Oncology 2024 8:1, 8(1), 21-. \url{https://doi.org/10.1038/s41698-024-00514-z}
+
+\bibitem{ref7} Dosovitskiy, A., Beyer, L., Kolesnikov, A., Weissenborn, D., Zhai, X., Unterthiner, T., Dehghani, M., Minderer, M., Heigold, G., Gelly, S., Uszkoreit, J., \& Houlsby, N. (2020). An Image is Worth 16x16 Words: Transformers for Image Recognition at Scale. ICLR 2021 - 9th International Conference on Learning Representations. \url{https://arxiv.org/pdf/2010.11929}
+
+\bibitem{ref8} Elkachachi, K., El, M. H., Alaoui, Y., Jbari, A., \& Ma, M. H. E. Y. A. A. (2026). Breast Tumor Segmentation in Automated Breast Ultrasound: A Scoping Review of Deep Learning Approaches (2020–2026). BioMedInformatics 2026, Vol. 6, Page 95, 6(5), 95. \url{https://doi.org/10.3390/BIOMEDINFORMATICS6050095}
+
+\bibitem{ref9} Gonzalez, R. C., \& Woods, R. E. (2018). Gonzalez, R.C. and Woods, R.E. (2018) Digital Image Processing. 4th Edition, Pearson Education, New York, 1022 p. - References - Scientific Research Publishing. \url{https://www.scirp.org/reference/referencespapers?referenceid=3227103}
+
+\bibitem{ref10} Hamza, A., \& Mezl, M. (2026). A diffusion-assisted attention U-Net++ framework for accurate breast tumor segmentation in ultrasound imaging. Https://Doi.Org/10.1117/12.3100593, 14017, 117. \url{https://doi.org/10.1117/12.3100593}
+
+\bibitem{ref11} Huang, K., Zhang, Y., Cheng, H. D., Xing, P., \& Zhang, B. (2021). Semantic segmentation of breast ultrasound image with fuzzy deep learning network and breast anatomy constraints. Neurocomputing, 450, 319–335. \url{https://doi.org/10.1016/J.NEUCOM.2021.04.012}
+
+\bibitem{ref12} J. W. Goodman. (2020). Speckle Phenomena in Optics: Theory and Applications, Second Edition | (2020) | Goodman | Publications | SPIE. \url{https://spie.org/publications/book/2548482}
+
+\bibitem{ref13} Kang, B., Wang, S., \& Gao, X. (2026). Lesion segmentation method of breast ultrasound images based on residual attention U-Net and fusion dataset. Https://Doi.Org/10.1117/12.3135212, 14494, 116. \url{https://doi.org/10.1117/12.3135212}
+
+\bibitem{ref14} Li, H., Zhao, J., \& Jiang, Z. (2024). Deep learning-based computer-aided detection of ultrasound in breast cancer diagnosis: A systematic review and meta-analysis. Clinical Radiology, 79(11), e1403–e1413. \url{https://doi.org/10.1016/J.CRAD.2024.08.002}
+
+\bibitem{ref15} Li, J., \& Wang, X. (2024). ACA U-Net: Asymmetric Channel Attention Mechanism for Semantic Segmentation of Breast Ultrasound Images. Chinese Control Conference, CCC, 7652–7656. \url{https://doi.org/10.23919/CCC63176.2024.10662512}
+
+\bibitem{ref16} Li, X., Wang, Y., Zhao, Y., \& Wei, Y. (2022). Fast Speckle Noise Suppression Algorithm in Breast Ultrasound Image Using Three-Dimensional Deep Learning. Frontiers in Physiology, 13, 880966. \url{https://doi.org/10.3389/FPHYS.2022.880966/TEXT}
+
+\bibitem{ref17} Lin, J., Cao, C., Wu, X., Liu, J., Liu, L., Yao, B., \& Zheng, J. (2026). MV-UNet: MambaVision U-Net for Breast Cancer Ultrasound Image Segmentation. Electronics 2026, Vol. 15, Page 2274, 15(11), 2274. \url{https://doi.org/10.3390/ELECTRONICS15112274}
+
+\bibitem{ref18} Loshchilov, I., \& Hutter, F. (2017). Decoupled Weight Decay Regularization. 7th International Conference on Learning Representations, ICLR 2019. \url{https://arxiv.org/pdf/1711.05101}
+
+\bibitem{ref19} Oktay, O., Schlemper, J., Folgoc, L. Le, Lee, M., Heinrich, M., Misawa, K., Mori, K., McDonagh, S., Hammerla, N. Y., Kainz, B., Glocker, B., \& Rueckert, D. (2018). Attention U-Net: Learning Where to Look for the Pancreas. \url{https://arxiv.org/pdf/1804.03999}
+
+\bibitem{ref20} Pawłowska, A., Karwat, P., \& Żołek, N. (2023). Letter to the Editor. Re: “[Dataset of breast ultrasound images by W. Al-Dhabyani, M. Gomaa, H. Khaled \& A. Fahmy, Data in Brief, 2020, 28, 104863].” Data in Brief, 48, 109247. \url{https://doi.org/10.1016/J.DIB.2023.109247}
+
+\bibitem{ref21} Perona, P., \& Malik, J. (1990). Scale-Space and Edge Detection Using Anisotropic Diffusion. IEEE Transactions on Pattern Analysis and Machine Intelligence, 12(7), 629–639. \url{https://doi.org/10.1109/34.56205}
+
+\bibitem{ref22} Ronneberger, O., Fischer, P., \& Brox, T. (2015). U-net: Convolutional networks for biomedical image segmentation. Lecture Notes in Computer Science, 9351, 234–241. \url{https://doi.org/10.1007/978-3-319-24574-4\_28/SAVE-RESEARCH}
+
+\bibitem{ref23} Sekhar Reddy, N. V. R., Chitteti, C., Yesupadam, S., Desanamukula, V. S., Vellela, S. S., \& Bommagani, N. J. (2023). Enhanced Speckle Noise Reduction in Breast Cancer Ultrasound Imagery Using a Hybrid Deep Learning Model. Ingenierie Des Systemes d’Information, 28(4), 1063–1071. \url{https://doi.org/10.18280/ISI.280426}
+
+\bibitem{ref24} Selvaraju, R. R., Cogswell, M., Das, A., Vedantam, R., Parikh, D., \& Batra, D. (2020). Grad-CAM: Visual Explanations from Deep Networks via Gradient-Based Localization. International Journal of Computer Vision, 128(2), 336–359. \url{https://doi.org/10.1007/s11263-019-01228-7}
+
+\bibitem{ref25} Sulaiman, A., Anand, V., Gupta, S., Rajab, A., Alshahrani, H., Al Reshan, M. S., Shaikh, A., \& Hamdi, M. (2024). Attention based UNet model for breast cancer segmentation using BUSI dataset. Scientific Reports 2024 14:1, 14(1), 22422-. \url{https://doi.org/10.1038/s41598-024-72712-5}
+
+\bibitem{ref26} Wang, C., Zhang, J., \& Liu, S. (2023). Medical Ultrasound Image Segmentation With Deep Learning Models. IEEE Access, 11, 10158–10168. \url{https://doi.org/10.1109/ACCESS.2022.3225101}
+
+\bibitem{ref27} Yu, Y., \& Acton, S. T. (2002). Speckle reducing anisotropic diffusion. IEEE Transactions on Image Processing, 11(11), 1260–1270. \url{https://doi.org/10.1109/TIP.2002.804276}
+
+\bibitem{ref28} Zhou, Z., Rahman Siddiquee, M. M., Tajbakhsh, N., \& Liang, J. (2018). Unet++: A nested u-net architecture for medical image segmentation. Lecture Notes in Computer Science (Including Subseries Lecture Notes in Artificial Intelligence and Lecture Notes in Bioinformatics), 11045 LNCS, 3–11. \url{https://doi.org/10.1007/978-3-030-00889-5\_1/FIGURES/3}
+
+\end{thebibliography}
+
+\section*{Lampiran A. Reproducibility}
+Semua eksperimen dapat dijalankan ulang dari berkas notebook yang sudah disertakan.
+
+\section*{Lampiran B. Hyperparameter lengkap}
+\renewcommand{\thetable}{A\arabic{table}}
+\setcounter{table}{0}
+\begin{table}[!ht]
+\centering
+\caption{Hyperparameter dan pengaturan yang sama untuk semua cabang ablation.}
+\footnotesize
+\begin{tabularx}{\columnwidth}{@{}l X@{}}
+\toprule
+Bagian & Nilai \\
+\midrule
+Pre-processing dasar & crop bbox ROI + padding 20 px; resize 320$\times$320; z-score per citra; resize model 160$\times$160 \\
+Median & window 3$\times$3 \\
+Anisotropic diffusion & $\kappa$ = median $|\nabla I|$; 20 iterasi; $\Delta t = 0{,}2$; skema 4-arah konservatif \\
+SRAD & $R = 3$; $\lambda = 2$; $C_m^2$ = median $S_p^2$; 100 iterasi; $\Delta t = 0{,}2$ \\
+Augmentasi (training saja) & flip horizontal $p=0{,}5$; rotasi $\pm10^\circ$ $p=0{,}7$; gain 0,88--1,12 \\
+Model & U-Net/Attention U-Net 16 kanal dasar, 4 level, 2 konvolusi/blok; head classification GAP + FC (128$\to$32$\to$1) \\
+Optimasi & AdamW lr $2\times10^{-3}$, weight decay $10^{-4}$, ReduceLROnPlateau (patience 3, $\times 0{,}5$), batch 16, $\le 20$ epoch, early stopping patience 5 pada Dice validasi \\
+Split & 70/15/15 stratified pada 533 grup \textit{patient proxy} (459/94/94 citra) \\
+Seed & 42, 7, 13 (semua cabang identik) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section*{Lampiran C. Tabel detail per seed}
+\begin{table*}[!t]
+\centering
+\caption{Hasil mentah tiap training (tidak ada yang dibuang).}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}l l r r rrrrr@{}}
+\toprule
+Kondisi & Arsitektur & Seed & Epoch & Dice val. & Dice uji & IoU uji & Akurasi & AUC \\
+\midrule
+none & U-Net & 42 & 20 & 0.8971 & 0.9045 & 0.8319 & 0.787 & 0.865 \\
+none & U-Net & 7 & 20 & 0.8940 & 0.9040 & 0.8299 & 0.777 & 0.841 \\
+none & U-Net & 13 & 20 & 0.8953 & 0.9099 & 0.8387 & 0.766 & 0.841 \\
+none & Attn U-Net & 42 & 18 & 0.8955 & 0.9090 & 0.8368 & 0.787 & 0.856 \\
+none & Attn U-Net & 7 & 20 & 0.8947 & 0.9085 & 0.8366 & 0.755 & 0.867 \\
+none & Attn U-Net & 13 & 20 & 0.8903 & 0.9025 & 0.8264 & 0.755 & 0.807 \\
+median & U-Net & 42 & 20 & 0.8965 & 0.9053 & 0.8312 & 0.755 & 0.847 \\
+median & U-Net & 7 & 20 & 0.8943 & 0.9102 & 0.8395 & 0.745 & 0.829 \\
+median & U-Net & 13 & 20 & 0.8916 & 0.9052 & 0.8310 & 0.723 & 0.814 \\
+median & Attn U-Net & 42 & 20 & 0.8957 & 0.9050 & 0.8304 & 0.723 & 0.831 \\
+median & Attn U-Net & 7 & 20 & 0.8989 & 0.9131 & 0.8437 & 0.777 & 0.855 \\
+median & Attn U-Net & 13 & 20 & 0.8972 & 0.9111 & 0.8403 & 0.745 & 0.804 \\
+ad & U-Net & 42 & 20 & 0.8911 & 0.9011 & 0.8246 & 0.553 & 0.803 \\
+ad & U-Net & 7 & 20 & 0.8995 & 0.9111 & 0.8400 & 0.798 & 0.835 \\
+ad & U-Net & 13 & 20 & 0.8924 & 0.9068 & 0.8333 & 0.745 & 0.795 \\
+ad & Attn U-Net & 42 & 20 & 0.8912 & 0.9064 & 0.8332 & 0.691 & 0.819 \\
+ad & Attn U-Net & 7 & 20 & 0.8915 & 0.9060 & 0.8325 & 0.745 & 0.812 \\
+ad & Attn U-Net & 13 & 20 & 0.8959 & 0.9097 & 0.8380 & 0.713 & 0.832 \\
+srad & U-Net & 42 & 20 & 0.8897 & 0.8987 & 0.8225 & 0.734 & 0.793 \\
+srad & U-Net & 7 & 20 & 0.8935 & 0.9030 & 0.8290 & 0.755 & 0.802 \\
+srad & U-Net & 13 & 20 & 0.8871 & 0.8981 & 0.8209 & 0.723 & 0.769 \\
+srad & Attn U-Net & 42 & 20 & 0.8864 & 0.8905 & 0.8105 & 0.755 & 0.819 \\
+srad & Attn U-Net & 7 & 20 & 0.8882 & 0.8984 & 0.8205 & 0.755 & 0.792 \\
+srad & Attn U-Net & 13 & 20 & 0.8858 & 0.8960 & 0.8180 & 0.734 & 0.756 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\end{document}
